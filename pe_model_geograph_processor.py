@@ -22,27 +22,32 @@ https://github.com/SpaceTimeLab/ClipTheLandscape/blob/main/environment.yml
 should work.
 
 ------------
+See processing stats: https://www.geograph.org.uk/stuff/vision-stats.php
+
+At the end we intend to share the full dataset of precomputed CLIP encodings for images, potentially useful for various downstream training, classification and research projects.
 
 *(the API used by this script is a specialist API,for the purpose, it only includes minimal metadata about each image, it not a effient way to get metadata. If want imagery metadata, please ask)*
 """
 
 import sys
 import os
-
-# Geograph expects the encoded embeddings in little endian format. If using a diffente system please contact us about how to provide data
-assert(sys.byteorder == 'little')
-
-import decord
-
 import torch
 import requests
 import time
-
-import json
 from PIL import Image
 import base64
 from tqdm import tqdm
 import logging
+import hashlib
+import random
+import socket
+
+import core.vision_encoder.pe as pe
+import core.vision_encoder.transforms as transforms
+
+# Geograph expects the encoded embeddings in little endian format. If using a diffente system please contact us about how to provide data
+assert(sys.byteorder == 'little')
+
 
 device = "cuda" if torch.cuda.is_available() else "cpu"
 #device = "cpu" # cuda is not supported (clip may produce float16 vectors, but geograph + clipthelandscape expect float32)
@@ -56,29 +61,53 @@ image_dir = 'tmp'
 sleep = 1
 log_file = 'processing.log'
 
-import hashlib
-import random
 
-colab_notebook_id = os.environ.get('COLAB_NOTEBOOK_ID')
-jpy_session_name = os.environ.get('JPY_SESSION_NAME')
-if colab_notebook_id:
-  notebook_hash = hashlib.sha256(colab_notebook_id.encode()).hexdigest()
-  # Convert the hash to an integer and take the modulo 32
-  unique_number = int(notebook_hash, 16) % 32
-  print(f"Unique number based on notebook ID: {unique_number}")
-elif jpy_session_name:
-  notebook_hash = hashlib.sha256(jpy_session_name.encode()).hexdigest()
-  unique_number = int(notebook_hash, 16) % 32
-  print(f"Unique number based on jpy_session: {unique_number}")
-else:
-  unique_number = random.randint(0, 31)
-  print(f"Using a random unique number: {unique_number}")
+########################################
 
+def get_instance_identifier():
+    # --- Kubernetes Environment ---
+    pod_uid = os.environ.get('KUBERNETES_POD_UID')
+    if pod_uid:
+        return f"k8s-uid-{pod_uid}"
+
+    pod_name = os.environ.get('KUBERNETES_POD_NAME')
+    if pod_name:
+        return f"k8s-pod-{pod_name}"
+
+    # --- Jupyter/Colab Environment ---
+    colab_notebook_id = os.environ.get('COLAB_NOTEBOOK_ID')
+    if colab_notebook_id:
+        return f"colab-{colab_notebook_id}"
+
+    jpy_session_name = os.environ.get('JPY_SESSION_NAME')
+    if jpy_session_name:
+        return f"jupyter-{jpy_session_name}"
+
+    # --- Docker Environment --- (and in fact will work with Kubernetes, if dont have those variables (ours doesnt!)
+    try:
+        container_hostname = socket.gethostname()
+        # Check if it looks like a typical Docker short ID (12 hex chars) or a name
+        # A name will usually be more descriptive, an ID is 12 hex chars
+        if len(container_hostname) == 12 and all(c in '0123456789abcdef' for c in container_hostname.lower()):
+            return f"docker-id-{container_hostname}"
+        elif container_hostname:
+            return f"docker-name-{container_hostname}"
+    except Exception as e:
+        logging.warning(f"Could not get hostname from socket: {e}")
+
+    # --- Fallback: Random Identifier ---
+    random_id = ''.join(random.choices('0123456789abcdef', k=16))
+    return f"random-{random_id}"
+
+hashed_identifier = hashlib.sha256(get_instance_identifier().encode()).hexdigest()
+unique_number = int(hashed_identifier, 16) % 32
+
+print(f"Using stable unique number: {unique_number}")
+
+########################################
 print(device)
 
 #model, preprocess = clip.load(clip_model, device=device) # Replaced with Perception Encoder loading
-import core.vision_encoder.pe as pe
-import core.vision_encoder.transforms as transforms
 
 model = pe.CLIP.from_config(perception_model_name, pretrained=True)  # Downloads from HF
 model = model.to(device)
@@ -97,12 +126,11 @@ def post_with_retries(url, json_data, attempts=3, delay=2):
             return res
         except requests.exceptions.RequestException as e:
             print(f"Attempt {i} failed: {e}. Retrying...") if i < attempts else print(f"Attempt {i} failed: {e}. Max retries reached.")
-            if i < attempts: time.sleep(delay)
+            if i < attempts:
+                time.sleep(delay)
     raise requests.exceptions.RequestException(f"Failed after {attempts} attempts.") # Re-raise if all fail
 
 # main loop!
-
-import time
 
 os.makedirs(image_dir, exist_ok=True)
 
@@ -110,16 +138,34 @@ os.makedirs(image_dir, exist_ok=True)
 logging.basicConfig(filename=log_file, level=logging.INFO,
                     format='%(asctime)s - %(levelname)s - %(message)s')
 
-for loop in range(100):
-    if loop % 3 == 0:
-        clear_output(wait=True)
 
+def get_env_int(name, default, warn=True):
+    value_str = os.environ.get(name)
+    if value_str is None:
+        return default
+
+    try:
+        return int(value_str)
+    except ValueError:
+        if warn:
+            print(f"Warning: '{name}' environment variable '{value_str}' is not a valid integer. Using default value of {default}.")
+        return default
+
+loops = get_env_int('LOOPS', 100)
+batch = get_env_int('BATCH', 250)
+
+for loop in range(loops):
     ##############################
     # Fetch Data
 
+    params = {
+        "limit": batch, #defines the largest you want, might get smaller batches.
+        "unique_number": unique_number
+    }
+
     logging.info(f'Starting Loop #{loop}')
     try:
-        response = requests.get(fetch_url + "&limit=200&unique_number="+str(unique_number))
+        response = requests.get(fetch_url, params=params)
         response.raise_for_status()
         data_json = response.json() #has built in json decoder
 
@@ -161,7 +207,7 @@ for loop in range(100):
     txt_embeds = []
 
     failures = []
-    for image in data_json['rows']:
+    for image in tqdm(data_json['rows']):
 
         img_id = image['gridimage_id']
         filename = image_dir + '/' + os.path.basename(image["fullpath"])

@@ -1,6 +1,6 @@
 # Stage 1: Builder
 # Use a slim Python image based on Debian Bookworm (Debian 12)
-FROM python:3.11-slim-bookworm AS builder
+FROM python:3.11-slim AS builder
 
 # Set the working directory
 WORKDIR /app
@@ -24,17 +24,14 @@ COPY requirements.txt .
 # '--no-cache-dir' prevents pip from storing downloaded packages, saving space.
 # Ensure you specify the CPU-only version of PyTorch if you don't need GPU.
 RUN pip install --no-cache-dir -r requirements.txt \
-	--index-url https://download.pytorch.org/whl/cpu \
-	--extra-index-url https://pypi.org/simple/
-
-# Copy your application code
-COPY clipthelandscape-processor.py .
+        --index-url https://download.pytorch.org/whl/cpu \
+        --extra-index-url https://pypi.org/simple/
 
 # -----------------------------------------------------------------------------
 
 # Stage 2: Final (Runtime) Image
 # Start a new, even leaner Python image based on Bookworm.
-FROM python:3.11-slim-bookworm
+FROM python:3.11-slim
 
 # Set the working directory for the final image
 WORKDIR /app
@@ -44,8 +41,8 @@ WORKDIR /app
 # Adjust the path to 'site-packages' if your Python version differs.
 COPY --from=builder /usr/local/lib/python3.11/site-packages /usr/local/lib/python3.11/site-packages
 
-# Copy your application code from the builder stage.
-COPY --from=builder /app/clipthelandscape-processor.py /app/clipthelandscape-processor.py
+# Copy your application code
+COPY pe_model_geograph_processor.py .
 
 # Define the entrypoint to run your Python script
-CMD ["python", "clipthelandscape-processor.py"]
+CMD ["python", "pe_model_geograph_processor.py"]
