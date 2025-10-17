@@ -27,6 +27,11 @@ RUN pip install --no-cache-dir -r requirements.txt \
         --index-url https://download.pytorch.org/whl/cpu \
         --extra-index-url https://pypi.org/simple/
 
+# Preload the PE Model
+COPY pe_download_model.py .
+
+RUN python3 pe_download_model.py
+
 # -----------------------------------------------------------------------------
 
 # Stage 2: Final (Runtime) Image
@@ -40,6 +45,9 @@ WORKDIR /app
 # This ensures only the necessary libraries are included.
 # Adjust the path to 'site-packages' if your Python version differs.
 COPY --from=builder /usr/local/lib/python3.11/site-packages /usr/local/lib/python3.11/site-packages
+
+# Copy only the application code and the cached model from the builder
+COPY --from=builder /root/.hf_cache /root/.hf_cache
 
 # Copy your application code
 COPY pe_model_geograph_processor.py .
