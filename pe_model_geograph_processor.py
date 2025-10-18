@@ -109,12 +109,35 @@ print(device)
 
 #model, preprocess = clip.load(clip_model, device=device) # Replaced with Perception Encoder loading
 
-model = pe.CLIP.from_config(perception_model_name, pretrained=True)  # Downloads from HF
+# --- BEFORE (Fails with network/cache issues) ---
+
+#model = pe.CLIP.from_config(perception_model_name, pretrained=True)  # Downloads from HF
+#model = model.to(device)
+
+# --- AFTER (Bypasses Hugging Face Hub completely) ---
+
+# 1. Define the absolute path to your file (get this from inspecting the container)
+# Note: You must ensure this path is correct for your final container image.
+LOCAL_MODEL_PATH = "/root/.hf_cache/models--facebook--PE-Core-B16-224/blobs/0a5c220aa083488e0fc9221f766dced8a576b7074662d9b9da923da1e8844fce"
+
+# 2. Load the state dict directly
+state_dict = torch.load(LOCAL_MODEL_PATH, map_location=device) # Use 'cpu' if device is not set
+
+# 3. Initialize the model structure without the 'pretrained=True' step
+# Assuming pe.CLIP.from_config can be called without pretrained=True to get an empty model structure
+model = pe.CLIP.from_config(perception_model_name, pretrained=False) 
+
+# 4. Load the weights into the model
+model.load_state_dict(state_dict)
+
+# 5. Move model to device
 model = model.to(device)
+
 
 preprocess = transforms.get_image_transform(model.image_size)
 tokenizer = transforms.get_text_tokenizer(model.context_length) # Added tokenizer based on example
 
+########################################
 # useful function
 
 def post_with_retries(url, json_data, attempts=3, delay=2):
