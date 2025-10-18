@@ -1,15 +1,28 @@
-import sys
-import core.vision_encoder.pe as pe
+# pe_download_model.py
+import os
+from huggingface_hub import hf_hub_download
 
-# Geograph expects the encoded embeddings in little endian format. If using a diffente system please contact us about how to provide data
-assert(sys.byteorder == 'little')
+# --- Configuration ---
+REPO_ID = 'facebook/PE-Core-B16-224' 
+MODEL_NAME = 'PE-Core-B16-224'
+FILENAME = f'{MODEL_NAME}.pt'
 
-perception_model_name = 'PE-Core-B16-224' # Using the model name from the example
+# Ensure this matches the path set in your Dockerfile (ENV HF_HOME)
+CACHE_DIR = os.environ.get('HF_HOME') 
+# ---------------------
 
-########################################
+if not CACHE_DIR:
+    print("Warning: HF_HOME not set. Using default cache location.")
 
-print(f"Downloading and caching model: {perception_model_name}")
+print(f"Downloading only the weights file: {FILENAME} from {REPO_ID}")
 
-model = pe.CLIP.from_config(perception_model_name, pretrained=True)  # Downloads from HF
+# This downloads the single, large weights file directly to the cache 
+# without loading it into memory, solving your OOM issue.
+local_path = hf_hub_download(
+    repo_id=REPO_ID,
+    filename=FILENAME,
+    cache_dir=CACHE_DIR,
+    # Add token=os.environ.get('HF_TOKEN') if the model is gated/private
+)
 
-print('Finished')
+print(f"Successfully cached {FILENAME} at {local_path}")
