@@ -1,6 +1,7 @@
 # pe_download_model.py
 import os
 from huggingface_hub import hf_hub_download
+import shutil
 
 # --- Configuration ---
 REPO_ID = 'facebook/PE-Core-B16-224' 
@@ -26,3 +27,14 @@ local_path = hf_hub_download(
 )
 
 print(f"Successfully cached {FILENAME} at {local_path}")
+
+## delete the shards
+folder_path = "/root/.hf_cache/xet/"
+
+try:
+    shutil.rmtree(folder_path)
+    print(f"Successfully deleted the folder and its contents at: {folder_path}")
+except OSError as e:
+    # Handle cases like the folder not existing or permission issues
+    print(f"Error: {folder_path} : {e.strerror}")
+
